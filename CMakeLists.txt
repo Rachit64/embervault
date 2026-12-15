@@ -1,0 +1,56 @@
+cmake_minimum_required(VERSION 3.20)
+project(Embervault VERSION 1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
+find_package(Threads REQUIRED)
+
+add_library(dungeon engine/collision.cpp game/level.cpp game/world.cpp)
+target_include_directories(dungeon PUBLIC ${PROJECT_SOURCE_DIR})
+target_link_libraries(dungeon PUBLIC Threads::Threads)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(dungeon PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_executable(collision_bench tools/benchmark.cpp)
+target_link_libraries(collision_bench PRIVATE dungeon)
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(dungeon_tests tests/tests.cpp)
+    target_link_libraries(dungeon_tests PRIVATE dungeon)
+    foreach(suite IN ITEMS clock collisions levels worker playthrough)
+        add_test(NAME ${suite} COMMAND dungeon_tests ${suite} ${PROJECT_SOURCE_DIR}/levels)
+    endforeach()
+    set_tests_properties(worker PROPERTIES TIMEOUT 10)
+    add_test(NAME benchmark_parity COMMAND collision_bench)
+endif()
+
+option(BUILD_GAME "Build the SDL3 player" ON)
+if(BUILD_GAME)
+    find_package(SDL3 3.2 CONFIG QUIET)
+    if(NOT TARGET SDL3::SDL3)
+        include(FetchContent)
+        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+        set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(SDL3
+            URL https://www.libsdl.org/release/SDL3-3.2.20.tar.gz
+            URL_HASH SHA256=467600ae090dd28616fa37369faf4e3143198ff1da37729b552137e47f751a67)
+        FetchContent_MakeAvailable(SDL3)
+    endif()
+    add_executable(embervault game/main.cpp game/art.cpp)
+    target_link_libraries(embervault PRIVATE dungeon SDL3::SDL3)
+    add_custom_target(stage_levels ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${PROJECT_SOURCE_DIR}/levels" "$<TARGET_FILE_DIR:embervault>/levels"
+        VERBATIM)
+    if(BUILD_TESTING)
+        add_test(NAME sdl_smoke COMMAND embervault --smoke)
+        set_tests_properties(sdl_smoke PROPERTIES
+            ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_RENDER_DRIVER=software" TIMEOUT 15)
+    endif()
+endif()
